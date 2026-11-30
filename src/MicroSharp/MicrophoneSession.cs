@@ -8,16 +8,8 @@ namespace MicroSharp;
 internal sealed class MicrophoneSession : IMicrophoneSession
 {
     private readonly object _gate = new();
-    private readonly Queue<PcmChunk> _pending;
-    private readonly CaptureBackpressure _backpressure;
-    private readonly int _capacity;
-    private readonly TimeProvider _time;
-    private readonly long _startedAt;
-    private TaskCompletionSource<bool>? _readerReady;
-    private TaskCompletionSource<bool>? _spaceReady;
+    private readonly PcmCaptureQueue _queue;
     private bool _readerActive;
-    private long _sequence;
-    private long _dropped;
     private Exception? _error;
     private bool _stopRequested;
     private bool _disposed;
@@ -40,11 +32,7 @@ internal sealed class MicrophoneSession : IMicrophoneSession
             throw new ArgumentOutOfRangeException(nameof(backpressure));
         }
 
-        _backpressure = backpressure;
-        _capacity = capacity;
-        _pending = [with(capacity: capacity)];
-        _time = timeProvider ?? TimeProvider.System;
-        _startedAt = _time.GetTimestamp();
+        _queue = new PcmCaptureQueue(capacity, backpressure, timeProvider ?? TimeProvider.System);
         _state = MicrophoneSessionState.Running;
     }
 
@@ -67,7 +55,7 @@ internal sealed class MicrophoneSession : IMicrophoneSession
         {
             lock (_gate)
             {
-                return _dropped;
+                return _queue.Dropped;
             }
         }
     }
@@ -87,7 +75,7 @@ internal sealed class MicrophoneSession : IMicrophoneSession
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            TaskCompletionSource<bool> wait;
+            Task<bool>? wait;
             lock (_gate)
             {
                 if (_disposed || _stopRequested || _error is not null)
@@ -95,28 +83,15 @@ internal sealed class MicrophoneSession : IMicrophoneSession
                     return;
                 }
 
-                if (_pending.Count >= _capacity && _backpressure == CaptureBackpressure.Wait)
-                {
-                    _spaceReady ??= CreateSignal();
-                    wait = _spaceReady;
-                }
-                else
-                {
-                    if (_pending.Count >= _capacity)
-                    {
-                        _pending.Dequeue();
-                        _dropped++;
-                    }
-
-                    _pending.Enqueue(new PcmChunk(_sequence, _time.GetElapsedTime(_startedAt), copy));
-                    _sequence++;
-                    Signal(_readerReady);
-                    _readerReady = null;
-                    return;
-                }
+                wait = _queue.WriteOrWait(copy);
             }
 
-            await wait.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (wait is null)
+            {
+                return;
+            }
+
+            await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -141,10 +116,7 @@ internal sealed class MicrophoneSession : IMicrophoneSession
                 _state = MicrophoneSessionState.Stopped;
             }
 
-            Signal(_readerReady);
-            _readerReady = null;
-            Signal(_spaceReady);
-            _spaceReady = null;
+            _queue.WakeAll();
         }
     }
 
@@ -166,30 +138,21 @@ internal sealed class MicrophoneSession : IMicrophoneSession
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                TaskCompletionSource<bool>? wait = null;
+                Task<bool>? wait = null;
                 PcmChunk? chunk = null;
                 Exception? error = null;
                 var ended = false;
                 lock (_gate)
                 {
-                    if (_pending.Count > 0)
-                    {
-                        chunk = _pending.Dequeue();
-                        Signal(_spaceReady);
-                        _spaceReady = null;
-                    }
-                    else if (_error is not null)
+                    chunk = _queue.Read();
+                    if (chunk is null)
                     {
                         error = _error;
-                    }
-                    else if (_stopRequested || _disposed)
-                    {
-                        ended = true;
-                    }
-                    else
-                    {
-                        _readerReady ??= CreateSignal();
-                        wait = _readerReady;
+                        ended = _stopRequested || _disposed;
+                        if (error is null && !ended)
+                        {
+                            wait = _queue.WaitForChunk();
+                        }
                     }
                 }
 
@@ -209,7 +172,7 @@ internal sealed class MicrophoneSession : IMicrophoneSession
                     yield break;
                 }
 
-                await wait!.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await wait!.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -235,10 +198,7 @@ internal sealed class MicrophoneSession : IMicrophoneSession
         {
             _disposed = true;
             _state = MicrophoneSessionState.Disposed;
-            Signal(_readerReady);
-            _readerReady = null;
-            Signal(_spaceReady);
-            _spaceReady = null;
+            _queue.WakeAll();
         }
 
         return ValueTask.CompletedTask;
@@ -253,17 +213,9 @@ internal sealed class MicrophoneSession : IMicrophoneSession
                 _error = error;
                 _stopRequested = true;
                 _state = MicrophoneSessionState.Faulted;
-                Signal(_readerReady);
-                _readerReady = null;
-                Signal(_spaceReady);
-                _spaceReady = null;
+                _queue.WakeAll();
             }
         }
     }
 
-    private static TaskCompletionSource<bool> CreateSignal()
-        => new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-    private static void Signal(TaskCompletionSource<bool>? signal)
-        => signal?.TrySetResult(true);
 }

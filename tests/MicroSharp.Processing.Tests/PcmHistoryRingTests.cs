@@ -52,6 +52,7 @@ public sealed class PcmHistoryRingTests
         Assert.Equal(0, ring.Read(latest, buffer));
         var error = Assert.Throws<PcmHistoryCursorInvalidException>(() =>
             ring.Read(new PcmHistoryCursor(latest.BytePosition + 1), buffer));
+        Assert.IsAssignableFrom<ArgumentOutOfRangeException>(error);
         Assert.Equal(latest.BytePosition + 1, error.RequestedBytePosition);
         Assert.Equal(latest.BytePosition, error.WriteBytePosition);
     }

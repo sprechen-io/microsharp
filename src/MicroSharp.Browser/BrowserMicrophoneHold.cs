@@ -12,19 +12,16 @@ public sealed class BrowserMicrophoneHold : IAsyncDisposable
     private readonly BrowserMicrophoneCapture _capture;
     private readonly SemaphoreSlim _ownership = new(1, 1);
     private readonly SemaphoreSlim _releaseGate = new(1, 1);
-    private BrowserMicrophoneSession? _running;
-    private Task _graphStop = Task.CompletedTask;
-    private int _graphGeneration;
-    private int _graphStopIssuedFor;
+    private readonly BrowserCaptureGraph _graph;
     private int _released;
     private int _disposeRequested;
-    private int _startInFlight;
 
     internal BrowserMicrophoneHold(IJSObjectReference module, BrowserMicrophoneCapture capture, string sessionId)
     {
         _module = module ?? throw new ArgumentNullException(nameof(module));
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         SessionId = sessionId ?? throw new ArgumentNullException(nameof(sessionId));
+        _graph = new BrowserCaptureGraph(_ownership, StopBrowserGraphAsync);
     }
 
     /// <summary>Id of the browser source.</summary>
@@ -103,7 +100,7 @@ public sealed class BrowserMicrophoneHold : IAsyncDisposable
             return;
         }
 
-        var running = _running;
+        var running = _graph.Running;
         if (running is { State: MicrophoneSessionState.Running or MicrophoneSessionState.Faulted })
         {
             await running.StopAsync(cancellationToken).ConfigureAwait(false);
@@ -160,25 +157,18 @@ public sealed class BrowserMicrophoneHold : IAsyncDisposable
             try
             {
                 ThrowIfUnavailable();
-                if (_startInFlight != 0 || _running is { State: MicrophoneSessionState.Running })
-                {
-                    throw new MicrophoneException(MicrophoneErrorCode.Unavailable, "A capture session is already running.");
-                }
-
-                previousGraphStop = _graphStop;
-                generation = ++_graphGeneration;
-                _startInFlight = 1;
+                (generation, previousGraphStop) = _graph.BeginStart();
                 session = new BrowserMicrophoneSession(
                     request.Format,
                     request.QueueCapacityChunks,
-                    token => StopGraphAsync(generation, releaseDeviceOnStop, token),
+                    token => _graph.StopAsync(generation, releaseDeviceOnStop, token),
                     () => _capture.ClearActive(session));
                 reference = DotNetObjectReference.Create(session);
                 session.AttachReference(reference);
                 session.AttachFaultObserver(onCaptureFault);
                 if (!_capture.TryReserve(session))
                 {
-                    _startInFlight = 0;
+                    _graph.EndStart();
                     throw new MicrophoneException(MicrophoneErrorCode.Unavailable, "A capture session is already running.");
                 }
             }
@@ -204,8 +194,7 @@ public sealed class BrowserMicrophoneHold : IAsyncDisposable
                     throw new MicrophoneException(MicrophoneErrorCode.Unavailable, "The browser source has been released.");
                 }
 
-                _running = session;
-                _startInFlight = 0;
+                _graph.Publish(session);
                 return session;
             }
             finally
@@ -220,12 +209,7 @@ public sealed class BrowserMicrophoneHold : IAsyncDisposable
                 await _ownership.WaitAsync(CancellationToken.None).ConfigureAwait(false);
                 try
                 {
-                    if (ReferenceEquals(_running, session))
-                    {
-                        _running = null;
-                    }
-
-                    _startInFlight = 0;
+                    _graph.Forget(session);
                 }
                 finally
                 {
@@ -285,7 +269,7 @@ public sealed class BrowserMicrophoneHold : IAsyncDisposable
                 releaseError = exception;
             }
 
-            await AbandonPublishedAsync().ConfigureAwait(false);
+            await _graph.AbandonPublishedAsync().ConfigureAwait(false);
             if (releaseError is not null)
             {
                 throw releaseError;
@@ -297,111 +281,23 @@ public sealed class BrowserMicrophoneHold : IAsyncDisposable
         }
     }
 
-    private async Task AbandonPublishedAsync()
+    private async Task StopBrowserGraphAsync(bool releaseDeviceOnStop, CancellationToken cancellationToken)
     {
-        await _ownership.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        var method = releaseDeviceOnStop ? "stop" : "disconnect";
         try
         {
-            var running = _running;
-            _running = null;
-            if (running is null)
-            {
-                return;
-            }
-
-            try
-            {
-                await running.AbandonWithoutBrowserCallAsync().ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-            }
+            await _module.InvokeVoidAsync(method, cancellationToken, SessionId).ConfigureAwait(false);
         }
-        finally
+        catch (JSDisconnectedException)
         {
-            _ownership.Release();
         }
-    }
-
-    private async Task StopGraphAsync(int generation, bool releaseDeviceOnStop, CancellationToken cancellationToken)
-    {
-        Task? alreadyIssued = null;
-        TaskCompletionSource? completed = null;
-        await _ownership.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-        try
+        catch (ObjectDisposedException)
         {
-            // Only the capture published last disconnects the shared browser graph.
-            if (generation != _graphGeneration)
-            {
-                return;
-            }
-
-            if (_graphStopIssuedFor == generation)
-            {
-                alreadyIssued = _graphStop;
-            }
-            else
-            {
-                completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _graphStop = completed.Task;
-                _graphStopIssuedFor = generation;
-            }
-        }
-        finally
-        {
-            _ownership.Release();
         }
 
-        if (completed is null)
+        if (releaseDeviceOnStop)
         {
-            await alreadyIssued!.ConfigureAwait(false);
-            return;
-        }
-
-        var failed = false;
-        try
-        {
-            var method = releaseDeviceOnStop ? "stop" : "disconnect";
-            try
-            {
-                await _module.InvokeVoidAsync(method, cancellationToken, SessionId).ConfigureAwait(false);
-            }
-            catch (JSDisconnectedException)
-            {
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-
-            if (releaseDeviceOnStop)
-            {
-                Interlocked.Exchange(ref _released, 1);
-            }
-        }
-        catch
-        {
-            failed = true;
-            throw;
-        }
-        finally
-        {
-            if (failed)
-            {
-                await _ownership.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                try
-                {
-                    if (_graphGeneration == generation && _graphStopIssuedFor == generation)
-                    {
-                        _graphStopIssuedFor = 0;
-                    }
-                }
-                finally
-                {
-                    _ownership.Release();
-                }
-            }
-
-            completed.TrySetResult();
+            Interlocked.Exchange(ref _released, 1);
         }
     }
 

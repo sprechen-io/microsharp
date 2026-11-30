@@ -62,6 +62,26 @@ public sealed class BrowserCaptureControllerTests
     }
 
     [Fact]
+    public async Task StartRetriesAFailedDisconnectBeforeConnectingAgain()
+    {
+        var module = new ScriptedJsModule { DisconnectFailuresRemaining = 1 };
+        var controller = new BrowserCaptureController(module);
+        await using var first = await controller.StartAsync();
+
+        var failure = await Assert.ThrowsAsync<JSException>(() => controller.StopAsync());
+        Assert.Contains("rejected disconnect", failure.Message, StringComparison.Ordinal);
+        Assert.False(first.Completion.IsCompleted);
+
+        await using var second = await controller.StartAsync().WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.True(first.Completion.IsCompletedSuccessfully);
+        Assert.Equal(1, module.AcquireCount);
+        Assert.Equal(
+            ["start", "disconnect", "disconnect", "start"],
+            module.Calls.Where(call => call is "start" or "disconnect"));
+    }
+
+    [Fact]
     public async Task ReleaseThenAccessReportsTheReclaimedIntervalAndOpensANewSource()
     {
         double? reclaimed = null;
