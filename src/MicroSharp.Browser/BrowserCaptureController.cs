@@ -33,9 +33,7 @@ public sealed class BrowserCaptureController
     private bool _recordingNeedsStopRetry;
     private bool _desiredSourceEnabled = true;
     private long _desiredSourceVersion;
-    private int _appliedSourceLifecycleVersion = -1;
-    private string? _appliedSourceSessionId;
-    private long _appliedSourceDesiredVersion = -1;
+    private (int LifecycleVersion, string? SessionId, long DesiredVersion) _appliedSource = (-1, null, -1);
     private CancellationTokenRegistration _sourceCancellationRegistration;
 
     /// <summary>
@@ -755,9 +753,7 @@ public sealed class BrowserCaptureController
                     desiredEnabled = _desiredSourceEnabled;
                     desiredVersion = _desiredSourceVersion;
 
-                    if (_appliedSourceLifecycleVersion == lifecycleVersion
-                        && _appliedSourceSessionId == sessionId
-                        && _appliedSourceDesiredVersion == desiredVersion)
+                    if (_appliedSource == (lifecycleVersion, sessionId, desiredVersion))
                     {
                         return null;
                     }
@@ -821,9 +817,7 @@ public sealed class BrowserCaptureController
                             unpublishedSessionId,
                             sessionId))
                     {
-                        _appliedSourceLifecycleVersion = lifecycleVersion;
-                        _appliedSourceSessionId = sessionId;
-                        _appliedSourceDesiredVersion = desiredVersion;
+                        _appliedSource = (lifecycleVersion, sessionId, desiredVersion);
                         return null;
                     }
                 }

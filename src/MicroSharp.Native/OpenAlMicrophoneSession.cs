@@ -3,13 +3,11 @@ namespace MicroSharp.Native;
 internal sealed class OpenAlMicrophoneSession : IMicrophoneSession
 {
     private readonly MicrophoneSession _session;
-    private readonly IOpenAlCaptureHandle _handle;
+    private readonly OpenAlSessionDevice _device;
     private readonly CancellationTokenSource _stop = new();
     private readonly TimeProvider _time;
     private readonly Action _released;
-    private readonly object _gate = new();
     private readonly Task _producer;
-    private bool _closed;
     private int _disposeState;
 
     public OpenAlMicrophoneSession(
@@ -23,7 +21,7 @@ internal sealed class OpenAlMicrophoneSession : IMicrophoneSession
             request.Backpressure,
             request.QueueCapacityChunks,
             time);
-        _handle = handle ?? throw new ArgumentNullException(nameof(handle));
+        _device = new OpenAlSessionDevice(handle);
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _released = released ?? throw new ArgumentNullException(nameof(released));
         _producer = Task.Run(ProduceAsync);
@@ -76,17 +74,7 @@ internal sealed class OpenAlMicrophoneSession : IMicrophoneSession
         {
             while (!_stop.IsCancellationRequested)
             {
-                var read = false;
-                lock (_gate)
-                {
-                    if (!_closed && _handle.AvailableSamples >= Format.SamplesPerChunk)
-                    {
-                        _handle.Read(samples);
-                        read = true;
-                    }
-                }
-
-                if (!read)
+                if (!_device.TryRead(samples))
                 {
                     await Task.Delay(Format.ChunkDuration / 2, _time, _stop.Token).ConfigureAwait(false);
                     continue;
@@ -106,38 +94,7 @@ internal sealed class OpenAlMicrophoneSession : IMicrophoneSession
 
     private void ReleaseDevice()
     {
-        List<byte[]> drained = [];
-        lock (_gate)
-        {
-            if (_closed)
-            {
-                return;
-            }
-
-            try
-            {
-                _handle.Stop();
-                var samples = new short[Format.SamplesPerChunk];
-                while (_handle.AvailableSamples >= Format.SamplesPerChunk)
-                {
-                    _handle.Read(samples);
-                    drained.Add(PcmEncoding.FromSamples(samples));
-                }
-            }
-            finally
-            {
-                try
-                {
-                    _handle.Dispose();
-                }
-                finally
-                {
-                    _closed = true;
-                }
-            }
-        }
-
-        foreach (var payload in drained)
+        foreach (var payload in _device.StopAndDrain(Format.SamplesPerChunk))
         {
             var write = _session.WriteAsync(payload, CancellationToken.None);
             if (!write.IsCompletedSuccessfully)

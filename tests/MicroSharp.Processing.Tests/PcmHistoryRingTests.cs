@@ -1,53 +1,11 @@
 using MicroSharp.Processing;
+using static MicroSharp.Processing.Tests.PcmHistoryTestData;
 
 namespace MicroSharp.Processing.Tests;
 
+[Collection(nameof(PcmHistoryRingTests))]
 public sealed class PcmHistoryRingTests
 {
-    private static readonly PcmFormat Format = PcmFormat.Default;
-
-    [Fact]
-    public void Capacity_uses_the_format_rate()
-    {
-        var slow = new PcmFormat(8_000, TimeSpan.FromMilliseconds(20));
-        var ring = new PcmHistoryRing(slow, TimeSpan.FromMilliseconds(100));
-
-        Assert.Equal(100 * 8_000 * PcmFormat.BytesPerSample / 1000, ring.CapacityBytes);
-        Assert.Equal(0, ring.CapacityBytes % PcmFormat.BytesPerSample);
-    }
-
-    [Fact]
-    public void Capacity_rejects_non_positive_fractional_and_unaligned_history()
-    {
-        Assert.Throws<ArgumentOutOfRangeException>(() => PcmHistoryRing.ByteCapacity(Format, TimeSpan.Zero));
-        Assert.Throws<ArgumentOutOfRangeException>(() => PcmHistoryRing.ByteCapacity(Format, TimeSpan.FromMilliseconds(-5)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => PcmHistoryRing.ByteCapacity(Format, TimeSpan.FromMilliseconds(1.5)));
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            PcmHistoryRing.ByteCapacity(Format, TimeSpan.FromMilliseconds(int.MaxValue)));
-
-        var narrow = new PcmFormat(500, TimeSpan.FromMilliseconds(20));
-        var error = Assert.Throws<ArgumentOutOfRangeException>(() =>
-            PcmHistoryRing.ByteCapacity(narrow, TimeSpan.FromMilliseconds(1)));
-        Assert.Contains("whole number of PCM frames", error.Message, StringComparison.Ordinal);
-
-        var wide = new PcmFormat(44_100, TimeSpan.FromMilliseconds(20));
-        var fractionalFrame = Assert.Throws<ArgumentOutOfRangeException>(() =>
-            PcmHistoryRing.ByteCapacity(wide, TimeSpan.FromMilliseconds(1)));
-        Assert.Contains("whole number of PCM frames", fractionalFrame.Message, StringComparison.Ordinal);
-        Assert.Equal(10 * 44_100 * PcmFormat.BytesPerSample / 1000, PcmHistoryRing.ByteCapacity(wide, TimeSpan.FromMilliseconds(10)));
-        Assert.Equal(20 * 44_100 * PcmFormat.BytesPerSample / 1000, PcmHistoryRing.ByteCapacity(wide, TimeSpan.FromMilliseconds(20)));
-
-        var inexactTicks = Assert.Throws<ArgumentOutOfRangeException>(() =>
-            PcmHistoryRing.ByteCapacity(Format, TimeSpan.FromTicks(10_001)));
-        Assert.Contains("whole number of milliseconds", inexactTicks.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Capacity_rejects_a_null_format()
-    {
-        Assert.Throws<ArgumentNullException>(() => new PcmHistoryRing(null!, TimeSpan.FromMilliseconds(20)));
-    }
-
     [Fact]
     public void Read_returns_bytes_in_order_and_does_not_advance_the_cursor()
     {
@@ -218,74 +176,5 @@ public sealed class PcmHistoryRingTests
 
         Assert.Equal(source.Length, read);
         Assert.Equal(0, allocated);
-    }
-
-    [Fact]
-    public void ReadRightSized_returns_an_exact_copy_and_advances_the_cursor()
-    {
-        var ring = new PcmHistoryRing(Format, TimeSpan.FromMilliseconds(1_000));
-        var payload = Pattern(Format.BytesPerChunk, seed: 3);
-        ring.Write(payload);
-        var cursor = ring.OpenCursor(PcmHistoryCursorOrigin.Earliest);
-
-        var first = ring.ReadRightSized(ref cursor, 5);
-        var second = ring.ReadRightSized(ref cursor, payload.Length);
-
-        Assert.Equal(payload.AsSpan(0, 5).ToArray(), first);
-        Assert.Equal(payload.AsSpan(5).ToArray(), second);
-        Assert.Equal(payload.Length, cursor.BytePosition);
-        Assert.Null(ring.ReadRightSized(ref cursor, payload.Length));
-        Assert.Equal(payload.Length, cursor.BytePosition);
-    }
-
-    [Fact]
-    public void ReadRightSized_rejects_an_empty_limit_and_keeps_stale_and_future_failures()
-    {
-        var ring = new PcmHistoryRing(Format, TimeSpan.FromMilliseconds(20));
-        var cursor = ring.OpenCursor(PcmHistoryCursorOrigin.Earliest);
-        var empty = Assert.Throws<ArgumentOutOfRangeException>(() => ring.ReadRightSized(ref cursor, 0));
-        Assert.Equal("maxBytes", empty.ParamName);
-
-        var future = new PcmHistoryCursor(4);
-        var futureError = Assert.Throws<PcmHistoryCursorInvalidException>(() => ring.ReadRightSized(ref future, 4));
-        Assert.Equal(4, future.BytePosition);
-        Assert.Equal(0, futureError.WriteBytePosition);
-
-        ring.Write(Pattern(ring.CapacityBytes + 6, seed: 9));
-        var stale = new PcmHistoryCursor(0);
-        Assert.Throws<PcmHistoryCursorStaleException>(() => ring.ReadRightSized(ref stale, 4));
-        Assert.Equal(0, stale.BytePosition);
-    }
-
-    [Fact]
-    public void ReadRightSized_allocates_the_returned_array_after_warmup()
-    {
-        var ring = new PcmHistoryRing(Format, TimeSpan.FromMilliseconds(1_000));
-        var payload = Pattern(64);
-        ring.Write(payload);
-        var warmup = ring.OpenCursor(PcmHistoryCursorOrigin.Earliest);
-        _ = ring.ReadRightSized(ref warmup, 64);
-        ring.Write(payload);
-        var cursor = ring.OpenCursor(PcmHistoryCursorOrigin.Earliest);
-
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var copy = ring.ReadRightSized(ref cursor, 64);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        Assert.NotNull(copy);
-        Assert.Equal(64, copy.Length);
-        Assert.True(allocated >= 64, $"allocated {allocated}");
-        Assert.True(allocated < 64 * 8, $"allocated {allocated}");
-    }
-
-    private static byte[] Pattern(int byteCount, int seed = 0)
-    {
-        var data = new byte[byteCount];
-        for (var index = 0; index < data.Length; index++)
-        {
-            data[index] = (byte)((index + seed) & 0xFF);
-        }
-
-        return data;
     }
 }
