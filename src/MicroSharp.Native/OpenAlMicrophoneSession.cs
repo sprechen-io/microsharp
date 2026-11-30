@@ -1,86 +1,42 @@
 namespace MicroSharp.Native;
 
-internal sealed class OpenAlMicrophoneSession : IMicrophoneSession
+internal static class OpenAlMicrophoneSession
 {
-    private readonly MicrophoneSession _session;
-    private readonly OpenAlSessionDevice _device;
-    private readonly CancellationTokenSource _stop = new();
-    private readonly TimeProvider _time;
-    private readonly Action _released;
-    private readonly Task _producer;
-    private int _disposeState;
-
-    public OpenAlMicrophoneSession(
+    internal static NativeMicrophoneSession Start(
         MicrophoneCaptureRequest request,
         IOpenAlCaptureHandle handle,
         TimeProvider time,
         Action released)
     {
-        _session = new MicrophoneSession(
-            request.Format,
-            request.Backpressure,
-            request.QueueCapacityChunks,
-            time);
-        _device = new OpenAlSessionDevice(handle);
-        _time = time ?? throw new ArgumentNullException(nameof(time));
-        _released = released ?? throw new ArgumentNullException(nameof(released));
-        _producer = Task.Run(ProduceAsync);
+        var session = NativeMicrophoneSession.CreateBuffer(request, time);
+        var device = new OpenAlSessionDevice(handle);
+        ArgumentNullException.ThrowIfNull(time);
+        return new NativeMicrophoneSession(
+            session,
+            stop => ProduceAsync(session, device, time, stop),
+            released,
+            () => ReleaseDevice(session, device));
     }
 
-    public PcmFormat Format => _session.Format;
-
-    public MicrophoneSessionState State => _session.State;
-
-    public long DroppedChunkCount => _session.DroppedChunkCount;
-
-    public IAsyncEnumerable<PcmChunk> ReadChunksAsync(CancellationToken cancellationToken = default)
-        => _session.ReadChunksAsync(cancellationToken);
-
-    public async Task StopAsync(CancellationToken cancellationToken = default)
+    private static async Task ProduceAsync(
+        MicrophoneSession session,
+        OpenAlSessionDevice device,
+        TimeProvider time,
+        CancellationToken stop)
     {
-        _stop.Cancel();
-        await _producer.WaitAsync(cancellationToken).ConfigureAwait(false);
-        ReleaseDevice();
-        await _session.StopAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposeState, 1) != 0)
-        {
-            return;
-        }
-
-        _stop.Cancel();
+        var format = session.Format;
+        var samples = new short[format.SamplesPerChunk];
         try
         {
-            await _producer.ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            _session.Complete(exception);
-        }
-
-        ReleaseDevice();
-        await _session.DisposeAsync().ConfigureAwait(false);
-        _stop.Dispose();
-        _released();
-    }
-
-    private async Task ProduceAsync()
-    {
-        var samples = new short[Format.SamplesPerChunk];
-        try
-        {
-            while (!_stop.IsCancellationRequested)
+            while (!stop.IsCancellationRequested)
             {
-                if (!_device.TryRead(samples))
+                if (!device.TryRead(samples))
                 {
-                    await Task.Delay(Format.ChunkDuration / 2, _time, _stop.Token).ConfigureAwait(false);
+                    await Task.Delay(format.ChunkDuration / 2, time, stop).ConfigureAwait(false);
                     continue;
                 }
 
-                await _session.WriteAsync(PcmEncoding.FromSamples(samples), _stop.Token).ConfigureAwait(false);
+                await session.WriteAsync(PcmEncoding.FromSamples(samples), stop).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -88,15 +44,15 @@ internal sealed class OpenAlMicrophoneSession : IMicrophoneSession
         }
         catch (Exception exception)
         {
-            _session.Complete(exception);
+            session.Complete(exception);
         }
     }
 
-    private void ReleaseDevice()
+    private static void ReleaseDevice(MicrophoneSession session, OpenAlSessionDevice device)
     {
-        foreach (var payload in _device.StopAndDrain(Format.SamplesPerChunk))
+        foreach (var payload in device.StopAndDrain(session.Format.SamplesPerChunk))
         {
-            var write = _session.WriteAsync(payload, CancellationToken.None);
+            var write = session.WriteAsync(payload, CancellationToken.None);
             if (!write.IsCompletedSuccessfully)
             {
                 write.AsTask().GetAwaiter().GetResult();

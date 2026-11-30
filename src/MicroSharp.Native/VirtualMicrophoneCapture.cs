@@ -10,7 +10,7 @@ public sealed class VirtualMicrophoneCapture : IMicrophoneCapture
 
     private readonly VirtualMicrophoneOptions _options;
     private readonly object _gate = new();
-    private VirtualMicrophoneSession? _active;
+    private NativeMicrophoneSession? _active;
 
     /// <summary>Creates the adapter for a virtual PCM source.</summary>
     public VirtualMicrophoneCapture(VirtualMicrophoneOptions options)
@@ -76,8 +76,8 @@ public sealed class VirtualMicrophoneCapture : IMicrophoneCapture
                 throw new MicrophoneException(MicrophoneErrorCode.Unavailable, "A capture session is already running.");
             }
 
-            VirtualMicrophoneSession? session = null;
-            session = new VirtualMicrophoneSession(
+            NativeMicrophoneSession? session = null;
+            session = VirtualMicrophoneSession.Start(
                 request,
                 _options.Source,
                 _options.PaceInRealTime,
@@ -103,7 +103,7 @@ public sealed class VirtualMicrophoneCapture : IMicrophoneCapture
         }
     }
 
-    private void ClearActive(VirtualMicrophoneSession? session)
+    private void ClearActive(NativeMicrophoneSession? session)
     {
         if (session is null)
         {

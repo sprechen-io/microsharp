@@ -61,3 +61,25 @@ Fehlerintervalle.
 | --- | ---: | ---: | ---: |
 | CopyEnqueueAndRead | 200,5 ns | 200,0 ns | 840 / 840 |
 | DropOldestWhenFull | 134,2 ns | 134,9 ns | 704 / 704 |
+
+## Nativer Aufnahmelebenslauf
+
+Der Referenzstand ist `c71d21b9035c1f79d1f2bfcb893490fa73589d14`. NuGet
+Codemetr.CSharp.Tool 0.4.1 analysierte alle versionierten C#-Dateien bei
+50 Tokens Mindestlaenge. Beide Scans meldeten null Parserfehler und keine
+uebersprungenen Dateien. Der bereits disponierte Vererbungsbefund bleibt.
+
+| Umfang | Vorher | Nachher |
+| --- | ---: | ---: |
+| Repository | 310 / 9.856 (3,15 %) | 249 / 9.868 (2,52 %) |
+| MicroSharp.Native | 61 / 712 (8,57 %) | 0 / 697 (0 %) |
+| MicroSharp | 0 / 540 (0 %) | 0 / 540 (0 %) |
+| MicroSharp.Browser | 0 / 2.653 (0 %) | 0 / 2.653 (0 %) |
+| MicroSharp.Browser.Playback | 0 / 181 (0 %) | 0 / 181 (0 %) |
+| MicroSharp.Processing | 0 / 345 (0 %) | 0 / 345 (0 %) |
+
+In beiden Implementierungen bestehen dieselben 22 bestehenden nativen
+Tests und zwei neue Faelle. Diese decken die PCM-Daten ab, die erst beim
+Stopp des OpenAL-Geraets sichtbar werden. Sie muessen nach wiederholtem
+Stopp oder Dispose lesbar bleiben. Beide OpenAL-Tests mit der isolierten
+virtuellen Linux-Quelle und deren Prozessfreigabe bestehen lokal.

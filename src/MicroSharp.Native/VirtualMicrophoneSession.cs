@@ -1,106 +1,62 @@
 namespace MicroSharp.Native;
 
-internal sealed class VirtualMicrophoneSession : IMicrophoneSession
+internal static class VirtualMicrophoneSession
 {
-    private readonly MicrophoneSession _session;
-    private readonly IPcmSource _source;
-    private readonly CancellationTokenSource _stop = new();
-    private readonly TimeProvider _time;
-    private readonly bool _pace;
-    private readonly Action _released;
-    private readonly Task _producer;
-    private int _disposeState;
-
-    public VirtualMicrophoneSession(
+    internal static NativeMicrophoneSession Start(
         MicrophoneCaptureRequest request,
         IPcmSource source,
         bool paceInRealTime,
         TimeProvider time,
         Action released)
     {
-        _session = new MicrophoneSession(
-            request.Format,
-            request.Backpressure,
-            request.QueueCapacityChunks,
-            time);
-        _source = source ?? throw new ArgumentNullException(nameof(source));
-        _time = time ?? throw new ArgumentNullException(nameof(time));
-        _pace = paceInRealTime;
-        _released = released ?? throw new ArgumentNullException(nameof(released));
-        _producer = Task.Run(ProduceAsync);
+        var session = NativeMicrophoneSession.CreateBuffer(request, time);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(time);
+        return new NativeMicrophoneSession(
+            session,
+            stop => ProduceAsync(session, source, paceInRealTime, time, stop),
+            released);
     }
 
-    public PcmFormat Format => _session.Format;
-
-    public MicrophoneSessionState State => _session.State;
-
-    public long DroppedChunkCount => _session.DroppedChunkCount;
-
-    public IAsyncEnumerable<PcmChunk> ReadChunksAsync(CancellationToken cancellationToken = default)
-        => _session.ReadChunksAsync(cancellationToken);
-
-    public async Task StopAsync(CancellationToken cancellationToken = default)
+    private static async Task ProduceAsync(
+        MicrophoneSession session,
+        IPcmSource source,
+        bool paceInRealTime,
+        TimeProvider time,
+        CancellationToken stop)
     {
-        _stop.Cancel();
-        await _producer.WaitAsync(cancellationToken).ConfigureAwait(false);
-        await _session.StopAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposeState, 1) != 0)
-        {
-            return;
-        }
-
-        _stop.Cancel();
-        try
-        {
-            await _producer.ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            _session.Complete(exception);
-        }
-
-        await _session.DisposeAsync().ConfigureAwait(false);
-        _stop.Dispose();
-        _released();
-    }
-
-    private async Task ProduceAsync()
-    {
-        var samples = new short[Format.SamplesPerChunk];
+        var format = session.Format;
+        var samples = new short[format.SamplesPerChunk];
         var first = true;
         try
         {
-            while (!_stop.IsCancellationRequested)
+            while (!stop.IsCancellationRequested)
             {
-                if (!first && _pace)
+                if (!first && paceInRealTime)
                 {
-                    await Task.Delay(Format.ChunkDuration, _time, _stop.Token).ConfigureAwait(false);
+                    await Task.Delay(format.ChunkDuration, time, stop).ConfigureAwait(false);
                 }
 
                 first = false;
-                if (!_source.TryReadChunk(samples))
+                if (!source.TryReadChunk(samples))
                 {
-                    _session.Complete();
+                    session.Complete();
                     return;
                 }
 
                 var payload = PcmEncoding.FromSamples(samples);
-                await _session.WriteAsync(payload, _stop.Token).ConfigureAwait(false);
+                await session.WriteAsync(payload, stop).ConfigureAwait(false);
             }
 
-            _session.Complete();
+            session.Complete();
         }
         catch (OperationCanceledException)
         {
-            _session.Complete();
+            session.Complete();
         }
         catch (Exception exception)
         {
-            _session.Complete(exception);
+            session.Complete(exception);
         }
     }
 }
