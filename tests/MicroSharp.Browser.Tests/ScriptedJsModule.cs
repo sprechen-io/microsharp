@@ -16,6 +16,8 @@ internal sealed class ScriptedJsModule : IJSRuntime, IJSObjectReference
 
     public List<bool> SourceEnabled { get; } = [];
 
+    public List<string> SourceWriteSessionIds { get; } = [];
+
     public bool Live { get; set; } = true;
 
     public BrowserTrackProcessing Track { get; } = new()
@@ -35,6 +37,10 @@ internal sealed class ScriptedJsModule : IJSRuntime, IJSObjectReference
     public TaskCompletionSource<bool> AcquireGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public int AcquireCount { get; private set; }
+
+    public string AcquireSessionId { get; set; } = "session-1";
+
+    public int DisconnectFailuresRemaining { get; set; }
 
     public int ReleaseFailuresRemaining { get; set; }
 
@@ -71,6 +77,12 @@ internal sealed class ScriptedJsModule : IJSRuntime, IJSObjectReference
     {
         Calls.Add(identifier);
         cancellationToken.ThrowIfCancellationRequested();
+        if (identifier == "disconnect" && DisconnectFailuresRemaining > 0)
+        {
+            DisconnectFailuresRemaining--;
+            throw new JSException("The browser rejected disconnect.");
+        }
+
         if (identifier == "release" && ReleaseDisconnects)
         {
             throw new JSDisconnectedException("The browser circuit disconnected.");
@@ -139,7 +151,7 @@ internal sealed class ScriptedJsModule : IJSRuntime, IJSObjectReference
         }
 
         return string.IsNullOrEmpty(AcquireError)
-            ? new BrowserAcquireResult { SessionId = "session-1" }
+            ? new BrowserAcquireResult { SessionId = AcquireSessionId }
             : new BrowserAcquireResult { ErrorName = AcquireError };
     }
 
@@ -160,6 +172,10 @@ internal sealed class ScriptedJsModule : IJSRuntime, IJSObjectReference
         if (args is { Length: > 1 } && args[1] is bool enabled)
         {
             SourceEnabled.Add(enabled);
+            if (args[0] is string sessionId)
+            {
+                SourceWriteSessionIds.Add(sessionId);
+            }
         }
 
         return null;

@@ -77,6 +77,38 @@ public sealed class BrowserSourcePublicationTests
     }
 
     [Fact]
+    public async Task SourceWriteFailureFromAReleasedGenerationKeepsTheReplacement()
+    {
+        var module = new ScriptedJsModule { PauseSetSource = true, FailNextSetSource = true };
+        var controller = new BrowserCaptureController(module);
+        await controller.RequestAccessAsync();
+        var generation = controller.SourceOwnershipGeneration;
+
+        var write = controller.SetSourceEnabledAsync(false);
+        try
+        {
+            await module.SetSourceEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await controller.ReleaseAsync().WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(controller.SourceOwnershipGeneration > generation);
+
+            module.AcquireSessionId = "session-2";
+            var replacement = controller.RequestAccessAsync();
+            module.SetSourceGate.TrySetResult(true);
+
+            await write.WaitAsync(TimeSpan.FromSeconds(2));
+            await replacement.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Single(module.Calls, call => call == "release");
+            Assert.Equal(2, module.AcquireCount);
+            Assert.Equal(["session-2"], module.SourceWriteSessionIds);
+            Assert.Equal([false], module.SourceEnabled);
+        }
+        finally
+        {
+            module.SetSourceGate.TrySetResult(true);
+        }
+    }
+
+    [Fact]
     public async Task CurrentSourceFailureReleasesTheSourceAndSurfacesTheBrowserError()
     {
         var module = new ScriptedJsModule { FailNextSetSource = true };

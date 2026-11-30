@@ -26,3 +26,38 @@ Die unabhaengige Quellpruefung bestaetigte die Paketpruefungsstufen und die
 Wertgruppe des letzten Browser-Schreibvorgangs. Die lokale .NET-11-Suite
 bestand mit 210 Faellen. Die Auswahl schloss die separat bereitgestellten
 virtuellen und gepackten Szenarien aus.
+
+## Sitzungsarchitektur
+
+Ausgangscommit 0a5a21e85576d80df691a2660591c62615834fb5. Die veroeffentlichte
+Version Codemetr 0.4.1 analysiert den vollstaendigen C#-Baum mit --duplication.
+
+| Messgroesse | Vorher | Nachher |
+| --- | ---: | ---: |
+| C#-Dateien | 138 | 149 |
+| Schwellenbefunde | 7 | 1 |
+| Duplizierte Zeilen | 310 | 310 |
+| Messbare Codezeilen | 9.697 | 9.856 |
+| Klon-Gruppen | 24 | 24 |
+| Parserfehler | 0 | 0 |
+
+Alle sechs offenen Architekturbefunde sind behoben. Der verbleibende
+Vererbungsbefund ist gleich geblieben. Der Vollbericht enthaelt keine
+neuen oder verschaerften Befunde. Die oeffentliche Ausnahme behaelt
+ihren Basistyp.
+
+212 lokale .NET-11-Tests sind bestanden. Die beiden neuen Browser-Tests
+fuer einen veralteten Quellfehler und den Wiederholungsversuch nach einem
+fehlgeschlagenen Disconnect bestehen auch auf dem Ausgangsstand mit
+den neuen Testfaellen. Der Test fuer den Cursor belegt weiterhin den
+spezifischen Typ, die Bytepositionen und die Zuweisbarkeit zu
+ArgumentOutOfRangeException.
+
+BenchmarkDotNet ShortRun unter .NET 11 auf demselben Linux-Host. Die
+Zeitwerte stammen jeweils aus drei Messiterationen und haben weite
+Fehlerintervalle.
+
+| Benchmark | Vorher | Nachher | Bytes pro Vorgang |
+| --- | ---: | ---: | ---: |
+| CopyEnqueueAndRead | 200,5 ns | 200,0 ns | 840 / 840 |
+| DropOldestWhenFull | 134,2 ns | 134,9 ns | 704 / 704 |
