@@ -22,7 +22,7 @@ public static class Program
             switch (command)
             {
                 case "write-manifest":
-                    ReleaseGate.WriteManifest(
+                    ReleaseManifest.WriteManifest(
                         Required(options, "packages"),
                         Required(options, "version-file"),
                         Required(options, "commit"),
@@ -34,35 +34,35 @@ public static class Program
                         Required(options, "tag"),
                         Required(options, "commit"),
                         Required(options, "version-file"),
-                        ReleaseGate.LoadJson(Required(options, "runs")),
-                        ReleaseGate.LoadJson(Required(options, "jobs")),
-                        ReleaseGate.LoadJson(Required(options, "manifest")),
+                        ReleaseJson.LoadJson(Required(options, "runs")),
+                        ReleaseJson.LoadJson(Required(options, "jobs")),
+                        ReleaseJson.LoadJson(Required(options, "manifest")),
                         Required(options, "packages"));
                     File.WriteAllText(Required(options, "push-list"), string.Join('\n', paths) + "\n");
                     break;
                 case "select-run":
-                    var selected = ReleaseGate.SelectRun(
-                        ReleaseGate.LoadJson(Required(options, "runs")),
+                    var selected = ReleaseCiQualification.SelectRun(
+                        ReleaseJson.LoadJson(Required(options, "runs")),
                         Required(options, "commit"));
                     File.WriteAllText(
                         Required(options, "output"),
                         selected.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n");
                     break;
                 case "locate":
-                    var located = ReleaseGate.LocateRelease(Required(options, "root"));
+                    var located = ReleaseManifest.LocateRelease(Required(options, "root"));
                     File.WriteAllText(Required(options, "package-dir-output"), located.PackageDir + "\n");
                     File.WriteAllText(Required(options, "manifest-output"), located.ManifestPath + "\n");
                     break;
                 case "verify-cache":
                     var version = ReleaseGate.ReadVersion(Required(options, "version-file"));
-                    ReleaseGate.CompareRestoredPayloads(
+                    ReleaseRestorePolicy.CompareRestoredPayloads(
                         Required(options, "packages"),
                         Required(options, "cache"),
                         version);
                     var config = Optional(options, "nuget-config");
                     foreach (var assets in Repeated(options, "assets"))
                     {
-                        ReleaseGate.RequireNugetOrgOnly(assets, config);
+                        ReleaseRestorePolicy.RequireNugetOrgOnly(assets, config);
                     }
 
                     break;
@@ -75,7 +75,7 @@ public static class Program
                         Repeated(options, "copy"));
                     break;
                 case "stage-upload":
-                    ReleaseGate.StageUpload(
+                    ReleaseManifest.StageUpload(
                         Required(options, "packages"),
                         Required(options, "manifest"),
                         Required(options, "destination"));
