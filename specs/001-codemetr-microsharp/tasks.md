@@ -25,3 +25,13 @@
   Vererbungsbefund bleibt im Bericht als Folge des kompatiblen Vertrags.
 
 Messwerte und Abnahme stehen unter Sitzungsarchitektur in verification.md.
+
+## Duplikation im nativen Paket
+
+- [x] T011 / `DUP-NATIVE-MICROPHONE-SESSION-LIFECYCLE`. Alexander Bleissem.
+  Der gemeinsame interne Sitzungsbesitzer kapselt Pufferzugriff, Stopp und
+  Freigabe. OpenAL entleert das Geraet nach dem Produzentenende, bevor die
+  Sitzung abgeschlossen wird. Die virtuelle Quelle beendet ihre Sitzung
+  bei Datenende und Abbruch weiterhin selbst. Alle Pakete sowie die
+  vollstaendige C#-Quelle unterschreiten 6 %. Die Abnahme steht in
+  [verification.md](verification.md#nativer-aufnahmelebenslauf).

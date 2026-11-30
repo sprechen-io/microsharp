@@ -24,6 +24,8 @@ internal sealed class RecordingOpenAlHandle : IOpenAlCaptureHandle
 
     public Action? OnStart { get; set; }
 
+    public bool ExposeChunksAfterStop { get; set; }
+
     public void Start()
     {
         StartCount++;
@@ -31,7 +33,9 @@ internal sealed class RecordingOpenAlHandle : IOpenAlCaptureHandle
         OnStart?.Invoke();
     }
 
-    public int AvailableSamples => _closed || _remainingChunks <= 0 ? 0 : _pattern.Length;
+    public int AvailableSamples => _closed || _remainingChunks <= 0 || (ExposeChunksAfterStop && StopCount == 0)
+        ? 0
+        : _pattern.Length;
 
     public void Read(short[] samples)
     {

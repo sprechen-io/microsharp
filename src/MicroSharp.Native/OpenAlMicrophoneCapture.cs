@@ -11,7 +11,7 @@ public sealed class OpenAlMicrophoneCapture : IMicrophoneCapture
     private readonly OpenAlMicrophoneOptions _options;
     private readonly IOpenAlCaptureDeviceFactory _devices;
     private readonly object _gate = new();
-    private OpenAlMicrophoneSession? _active;
+    private NativeMicrophoneSession? _active;
 
     /// <summary>Creates the adapter for one concrete capture device.</summary>
     public OpenAlMicrophoneCapture(OpenAlMicrophoneOptions options)
@@ -93,7 +93,7 @@ public sealed class OpenAlMicrophoneCapture : IMicrophoneCapture
             checked(request.QueueCapacityChunks * request.Format.SamplesPerChunk),
             request.Format.SampleRateHz);
         IOpenAlCaptureHandle? handle = null;
-        OpenAlMicrophoneSession? session = null;
+        NativeMicrophoneSession? session = null;
         try
         {
             handle = _devices.Open(_options.DeviceName, request.Format.SampleRateHz, bufferSamples);
@@ -101,7 +101,7 @@ public sealed class OpenAlMicrophoneCapture : IMicrophoneCapture
             handle.Start();
             cancellationToken.ThrowIfCancellationRequested();
             var opened = handle;
-            session = new OpenAlMicrophoneSession(
+            session = OpenAlMicrophoneSession.Start(
                 request,
                 opened,
                 _options.TimeProvider ?? TimeProvider.System,
@@ -130,7 +130,7 @@ public sealed class OpenAlMicrophoneCapture : IMicrophoneCapture
         }
     }
 
-    private void ClearActive(OpenAlMicrophoneSession? session)
+    private void ClearActive(NativeMicrophoneSession? session)
     {
         if (session is null)
         {

@@ -22,3 +22,18 @@ Die Folgearbeiten T007 bis T010 gehen von 0a5a21e85576d80df691a2660591c62615834f
 - MicrophoneSession beherrscht das Sitzungsende und die Zulassung genau eines
   Lesers. PcmCaptureQueue besitzt FIFO, Verlustzaehlung, Kopfreihenfolge
   und die Wecksignale unter derselben Sperre.
+
+## Nativer Aufnahmelebenslauf
+
+T011 geht von `c71d21b9035c1f79d1f2bfcb893490fa73589d14` aus. Der
+Repository-Scan erfasst 310 von 9.856 duplizierten Zeilen. 61 von 712
+Paketzeilen entfallen auf den gemeinsamen nativen Sitzungslebenslauf.
+Der Quellvergleich belegt zwei Klone mit 99 und 79 Tokens in den OpenAL-
+und virtuellen Aufnahmesitzungen.
+
+Eine gemeinsame interne Implementierung uebernimmt den identischen
+Lebenslauf. Die beiden Produzenten behalten ihre Datenquellen und das
+bisherige Abschlussverhalten. Bei OpenAL bleiben Abschluss und Entleeren
+an derselben Stelle relativ zum Produzenten und zur gemeinsamen Sitzung.
+Die Verifikation bindet den Quellvergleich, die nativen Sitzungs- und
+Geraetetests und beide Duplikationsgrenzen an dieselbe Revision.

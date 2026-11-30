@@ -56,6 +56,37 @@ public sealed class OpenAlMicrophoneLifecycleTests
         Assert.Equal(1, factory.Handle.DisposeCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FinalDeviceChunkRemainsReadableAfterRelease(bool dispose)
+    {
+        var factory = Factory(sample: -1234);
+        factory.Handle.ExposeChunksAfterStop = true;
+        var capture = Capture(factory);
+        await using var session = await capture.StartAsync(new MicrophoneCaptureRequest());
+
+        if (dispose)
+        {
+            await session.DisposeAsync();
+        }
+        else
+        {
+            await session.StopAsync();
+            await session.StopAsync();
+        }
+
+        Assert.Equal(dispose ? MicrophoneSessionState.Disposed : MicrophoneSessionState.Stopped, session.State);
+        Assert.Equal(1, factory.Handle.StopCount);
+        Assert.Equal(1, factory.Handle.ReadCount);
+        Assert.Equal(1, factory.Handle.DisposeCount);
+
+        await using var reader = session.ReadChunksAsync().GetAsyncEnumerator();
+        Assert.True(await reader.MoveNextAsync());
+        Assert.All(PcmEncoding.ToSamples(reader.Current.Payload), sample => Assert.Equal((short)-1234, sample));
+        Assert.False(await reader.MoveNextAsync());
+    }
+
     [Fact]
     public async Task DisposeIsIdempotent()
     {
